@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VXID Voice Verification Demo</title>
+<style>
+  :root { --bg: #0a0a0a; --card: #141414; --border: #2a2a2a; --text: #e0e0e0; --muted: #888; --accent: #3b82f6; --green: #22c55e; --red: #ef4444; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .container { max-width: 480px; width: 100%; }
+  h1 { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 24px; margin-bottom: 16px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  input[type="text"] { width: 100%; padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-family: inherit; font-size: 14px; outline: none; }
+  input:focus { border-color: var(--accent); }
+  .btn { display: block; width: 100%; padding: 14px; border: none; border-radius: 10px; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; transition: all 0.2s; margin-top: 16px; }
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-primary:disabled { background: #1e3a5f; color: #5a7da8; cursor: not-allowed; }
+  .btn-verify { background: #1a1a2e; color: var(--accent); border: 1px solid var(--accent); }
+  .btn-verify:hover { background: #1a2744; }
+  .recording { animation: pulse 1s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+  .result { margin-top: 16px; padding: 16px; border-radius: 8px; text-align: center; }
+  .result.match { background: #0a2e1a; border: 1px solid var(--green); }
+  .result.nomatch { background: #2e0a0a; border: 1px solid var(--red); }
+  .result.enrolled { background: #0a1a2e; border: 1px solid var(--accent); }
+  .score { font-size: 36px; font-weight: 700; }
+  .score.match { color: var(--green); }
+  .score.nomatch { color: var(--red); }
+  .status { font-size: 13px; color: var(--muted); margin-top: 8px; min-height: 20px; }
+  .steps { display: flex; gap: 8px; margin-bottom: 16px; }
+  .step { flex: 1; padding: 8px; border-radius: 6px; text-align: center; font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--border); }
+  .step.active { color: var(--accent); border-color: var(--accent); }
+  .step.done { color: var(--green); border-color: var(--green); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>VXID Voice Verification</h1>
+  <p class="subtitle">Verify who's speaking. Not what they say.</p>
+
+  <div class="card">
+    <label>API Key</label>
+    <input type="text" id="apiKey" placeholder="Enter your VXID API key">
+    <div style="font-size: 11px; color: var(--muted); margin-top: 6px;">
+      Get one free at <a href="https://vxid.dev/dashboard" target="_blank">vxid.dev/dashboard</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Subject ID</label>
+    <input type="text" id="subjectId" placeholder="e.g. user_123" value="demo_user">
+  </div>
+
+  <div class="steps">
+    <div class="step" id="step1">1. Enroll</div>
+    <div class="step" id="step2">2. Verify</div>
+    <div class="step" id="step3">3. Result</div>
+  </div>
+
+  <button class="btn btn-primary" id="enrollBtn" onclick="startEnroll()">
+    Record &amp; Enroll (5 sec)
+  </button>
+
+  <button class="btn btn-verify" id="verifyBtn" onclick="startVerify()" style="display:none">
+    Record &amp; Verify (5 sec)
+  </button>
+
+  <div class="status" id="status"></div>
+
+  <div class="result" id="result" style="display:none"></div>
+</div>
+
+<script>
+const VXID_URL = "https://vxid.dev";
+let mediaRecorder, audioChunks;
+
+function status(msg) {
+  document.getElementById("status").textContent = msg;
+}
+
+function setStep(n) {
+  for (let i = 1; i <= 3; i++) {
+    const el = document.getElementById(`step${i}`);
+    el.className = i < n ? "step done" : i === n ? "step active" : "step";
+  }
+}
+
+async function recordAudio(seconds = 5) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  return new Promise((resolve) => {
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
+    mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+    mediaRecorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      resolve(new Blob(audioChunks, { type: "audio/webm" }));
+    };
+    mediaRecorder.start();
+    status(`Recording... ${seconds}s`);
+
+    let remaining = seconds;
+    const countdown = setInterval(() => {
+      remaining--;
+      if (remaining > 0) status(`Recording... ${remaining}s`);
+      else { clearInterval(countdown); status("Processing..."); }
+    }, 1000);
+
+    setTimeout(() => mediaRecorder.stop(), seconds * 1000);
+  });
+}
+
+async function callVXID(endpoint, subjectId, audioBlob) {
+  const apiKey = document.getElementById("apiKey").value.trim();
+  if (!apiKey) { status("Enter your API key first"); return null; }
+
+  const form = new FormData();
+  form.append("subject_id", subjectId);
+  form.append("audio", audioBlob, "recording.webm");
+
+  const resp = await fetch(`${VXID_URL}/v1/${endpoint}`, {
+    method: "POST",
+    headers: { "X-API-Key": apiKey },
+    body: form,
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(`${resp.status}: ${text}`);
+  }
+  return resp.json();
+}
+
+async function startEnroll() {
+  const btn = document.getElementById("enrollBtn");
+  btn.disabled = true;
+  btn.classList.add("recording");
+  btn.textContent = "Recording...";
+  setStep(1);
+
+  try {
+    const subjectId = document.getElementById("subjectId").value.trim() || "demo_user";
+    const audio = await recordAudio(5);
+
+    status("Enrolling voiceprint...");
+    const result = await callVXID("enroll", subjectId, audio);
+
+    const resultEl = document.getElementById("result");
+    resultEl.className = "result enrolled";
+    resultEl.innerHTML = `<div style="font-size:18px; color:var(--accent);">Enrolled</div>
+      <div style="font-size:13px; color:var(--muted); margin-top:4px;">Voiceprint saved for "${subjectId}"</div>`;
+    resultEl.style.display = "block";
+
+    btn.style.display = "none";
+    document.getElementById("verifyBtn").style.display = "block";
+    setStep(2);
+    status("Now click Verify and speak again.");
+  } catch (err) {
+    status(`Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("recording");
+    btn.textContent = "Record & Enroll (5 sec)";
+  }
+}
+
+async function startVerify() {
+  const btn = document.getElementById("verifyBtn");
+  btn.disabled = true;
+  btn.classList.add("recording");
+  btn.textContent = "Recording...";
+
+  try {
+    const subjectId = document.getElementById("subjectId").value.trim() || "demo_user";
+    const audio = await recordAudio(5);
+
+    status("Verifying...");
+    const result = await callVXID("verify", subjectId, audio);
+
+    const isMatch = result.match;
+    const score = (result.score * 100).toFixed(0);
+    const resultEl = document.getElementById("result");
+
+    resultEl.className = isMatch ? "result match" : "result nomatch";
+    resultEl.innerHTML = `
+      <div class="score ${isMatch ? 'match' : 'nomatch'}">${score}%</div>
+      <div style="font-size:16px; font-weight:600; margin-top:4px; color:${isMatch ? 'var(--green)' : 'var(--red)'}">
+        ${isMatch ? "MATCH — Same person" : "NO MATCH — Different person"}
+      </div>
+      <div style="font-size:12px; color:var(--muted); margin-top:8px;">
+        Threshold: 65% · Score: ${score}%
+      </div>`;
+    resultEl.style.display = "block";
+
+    setStep(3);
+    status(isMatch ? "Speaker verified." : "Speaker does NOT match the enrolled voiceprint.");
+  } catch (err) {
+    status(`Error: ${err.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("recording");
+    btn.textContent = "Record & Verify (5 sec)";
+  }
+}
+</script>
+</body>
+</html>
